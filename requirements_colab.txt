@@ -2,7 +2,7 @@ braceexpand==0.1.7
 colorama==0.4.6
 ftfy==6.1.1
 huggingface-hub==0.16.4
-safetensors==0.3.3
+safetensors
 timm==0.9.7
 tokenizers==0.14.0
 transformers==4.34.0

@@ -3,8 +3,10 @@ from functools import partial
 import timm
 from transformers import AutoModel, RobertaModel
 
-from models.losses import CLIP_Loss, CyCLIP_Loss, SogCLR_Loss, VICReg_Loss
+from models.losses import CLIP_Loss, CyCLIP_Loss, SogCLR_Loss, VICReg_Loss, SogCLRwithAug_Linear_Loss, SogCLRAug_StackedLoss, SogCLRwithAug_wSelf_Linear_Loss, AmCLR_DRO, xAmCLR_DRO
 from models.losses import iSogCLR_New_v2_Loss, iSogCLR_New_v1_Loss, onlineCLR_Loss, iSogCLR_New_Loss
+
+from augments.img_aug import augmenter
 
 import torch
 from torch import nn
@@ -20,6 +22,7 @@ class CLIP(nn.Module):
                  world_size = 8,
                  ita_type = 'clip',
                  sogclr_gamma = 0.9,
+                 rho_init=6.0,
                  rho_I = 0.1,
                  rho_T = 0.1,
                  eta_init = 0.001,
@@ -85,13 +88,32 @@ class CLIP(nn.Module):
             # self.criterion = SogCLR_Loss(world_size=world_size, gamma=sogclr_gamma, temperature=self.temp, bsz=bsz, enable_surrogate=enable_surrogate, 
             #                              surrogate_c=surrogate_c, lamda_rho=lamda_rho, lamda_init=lamda_init)
             self.criterion = SogCLR_Loss(world_size=world_size, gamma=sogclr_gamma, temperature=self.temp, bsz=bsz)
-
+        elif self.ita_type == 'sogclraug_linear':
+            # self.criterion = SogCLR_Loss(world_size=world_size, gamma=sogclr_gamma, temperature=self.temp, bsz=bsz, enable_surrogate=enable_surrogate, 
+            #                              surrogate_c=surrogate_c, lamda_rho=lamda_rho, lamda_init=lamda_init)
+            self.criterion = SogCLRwithAug_Linear_Loss(world_size=world_size, gamma=sogclr_gamma, temperature=self.temp, bsz=bsz)
+            
+        elif self.ita_type == 'sogclraug_wSelf_linear':
+            # self.criterion = SogCLR_Loss(world_size=world_size, gamma=sogclr_gamma, temperature=self.temp, bsz=bsz, enable_surrogate=enable_surrogate, 
+            #                              surrogate_c=surrogate_c, lamda_rho=lamda_rho, lamda_init=lamda_init)
+            self.criterion = SogCLRwithAug_wSelf_Linear_Loss(world_size=world_size, gamma=sogclr_gamma, temperature=self.temp, bsz=bsz)
+            
+        elif self.ita_type == 'sogclraug':
+            # self.criterion = SogCLR_Loss(world_size=world_size, gamma=sogclr_gamma, temperature=self.temp, bsz=bsz, enable_surrogate=enable_surrogate, 
+            #                              surrogate_c=surrogate_c, lamda_rho=lamda_rho, lamda_init=lamda_init)
+            self.criterion = SogCLRAug_StackedLoss(world_size=world_size, gamma=sogclr_gamma, temperature=self.temp, bsz=bsz)
         # elif self.ita_type == 'sogclr_dro':
         #     self.criterion = SogCLR_DRO_Loss(world_size=world_size, gamma=sogclr_gamma, rho_init=rho_init, tau_init=tau_init, bsz=bsz,
         #                                      eta_init=eta_init, beta_u=beta_u, enable_surrogate=enable_surrogate)
         elif self.ita_type == 'isogclr_new_v2':
             self.criterion = iSogCLR_New_v2_Loss(world_size=world_size, gamma=sogclr_gamma, rho_init=rho_init, tau_init=tau_init, bsz=bsz,
                                                  eta_init=eta_init, beta_u=beta_u)
+        elif self.ita_type == 'AmCLR_DRO':
+            self.criterion = AmCLR_DRO(gamma=sogclr_gamma, rho_init=rho_init, tau_init=tau_init, bsz=bsz,
+                                       eta_init=eta_init, beta_u=beta_u, world_size=world_size)
+        elif self.ita_type == 'xAmCLR_DRO':
+            self.criterion = xAmCLR_DRO(gamma=sogclr_gamma, rho_init=rho_init, tau_init=tau_init, bsz=bsz,
+                                        eta_init=eta_init, beta_u=beta_u, world_size=world_size)
         elif self.ita_type == 'isogclr_new_v1':
             self.criterion = iSogCLR_New_v1_Loss(world_size=world_size, gamma=sogclr_gamma, rho_init=rho_init, bsz=bsz)
         elif self.ita_type == 'onlineclr':
@@ -104,7 +126,7 @@ class CLIP(nn.Module):
             raise NotImplementedError
 
 
-    def forward(self, image, text, idx, text_idx, epoch, max_epoch):
+    def forward(self, image, text, augmented_text, idx, text_idx, epoch, max_epoch):
         if self.learnable_temp:
             with torch.no_grad():
                 if not self.personalized_tau:
@@ -117,9 +139,19 @@ class CLIP(nn.Module):
         image_embeds = self.vision_proj(image_embeds)
         image_feat = F.normalize(image_embeds, dim=-1) 
 
+        aug_img = augmenter(image)
+        aug_img_embeds = self.visual_encoder(aug_img)
+        aug_image_embeds = self.vision_proj(aug_img_embeds)
+        aug_image_feat = F.normalize(aug_image_embeds, dim=-1) 
+
+
         text_output = self.text_encoder(text.input_ids, attention_mask=text.attention_mask, output_hidden_states=False)
         text_embeds = self.text_proj(text_output.last_hidden_state[:,0,:])
-        text_feat = F.normalize(text_embeds, dim=-1)                 
+        text_feat = F.normalize(text_embeds, dim=-1)        
+        
+        aug_text_output = self.text_encoder(augmented_text.input_ids, attention_mask=augmented_text.attention_mask, output_hidden_states=False)
+        aug_text_embeds = self.text_proj(aug_text_output.last_hidden_state[:,0,:])
+        aug_text_feat = F.normalize(aug_text_embeds, dim=-1)          
 
         avg_image_tau = None
         avg_text_tau = None
@@ -170,6 +202,23 @@ class CLIP(nn.Module):
             info_dict['avg_text_tau'] = avg_text_tau
             info_dict['avg_image_tau'] = avg_image_tau
             info_dict['lamda'] = 0.0
+            
+        elif self.ita_type in ['sogclraug', 'sogclraug_linear', 'sogclraug_wSelf_linear']:  
+            
+            if self.distributed:
+                image_ids = concat_all_gather(idx)
+                text_ids = concat_all_gather(text_idx)
+            else:
+                image_ids, text_ids = idx, text_idx
+            
+            loss_ita, avg_image_tau, avg_text_tau = self.criterion(image_feat, text_feat, aug_image_feat ,aug_text_feat, image_ids, text_ids, epoch)
+            if not self.learnable_temp:
+                avg_tau = torch.tensor(self.temp)
+            else:
+                avg_tau = self.temp
+            info_dict['avg_text_tau'] = avg_text_tau
+            info_dict['avg_image_tau'] = avg_image_tau
+            info_dict['lamda'] = 0.0
 
         elif self.ita_type in ['sogclr_dro', 'isogclr_new']:
             if self.distributed:
@@ -181,13 +230,23 @@ class CLIP(nn.Module):
             info_dict = {'avg_image_tau':avg_image_tau, 'avg_text_tau':avg_text_tau, 'cur_eta':cur_eta, 
                          'grad_tau_image':grad_tau_image, 'grad_tau_text':grad_tau_text, 'b_I':b_I, 'b_T':b_T}
 
-        elif self.ita_type == 'isogclr_new_v2':
+        elif self.ita_type in ['isogclr_new_v2']:
             if self.distributed:
                 image_ids = concat_all_gather(idx)
                 text_ids = concat_all_gather(text_idx)
             else:
                 image_ids, text_ids = idx, text_idx
             loss_ita, avg_image_tau, avg_text_tau, cur_eta, grad_tau_image, grad_tau_text, b_I, b_T, v, lamda = self.criterion(image_feat, text_feat, image_ids, text_ids, epoch, max_epoch)
+            info_dict = {'avg_image_tau':avg_image_tau, 'avg_text_tau':avg_text_tau, 'cur_eta':cur_eta, 
+                         'grad_tau_image':grad_tau_image, 'grad_tau_text':grad_tau_text, 'b_I':b_I, 'b_T':b_T, 'v':v, 'lamda':lamda}
+
+        elif self.ita_type in ['AmCLR_DRO', 'xAmCLR_DRO']:
+            if self.distributed:
+                image_ids = concat_all_gather(idx)
+                text_ids = concat_all_gather(text_idx)
+            else:
+                image_ids, text_ids = idx, text_idx
+            loss_ita, avg_image_tau, avg_text_tau, cur_eta, grad_tau_image, grad_tau_text, b_I, b_T, v, lamda = self.criterion(image_feat, text_feat, aug_image_feat, aug_text_feat, image_ids, text_ids, epoch, max_epoch)
             info_dict = {'avg_image_tau':avg_image_tau, 'avg_text_tau':avg_text_tau, 'cur_eta':cur_eta, 
                          'grad_tau_image':grad_tau_image, 'grad_tau_text':grad_tau_text, 'b_I':b_I, 'b_T':b_T, 'v':v, 'lamda':lamda}
 
