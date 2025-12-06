@@ -445,6 +445,7 @@ def main(args):
                   world_size=args.world_size, ita_type=args.ita_type, sogclr_gamma=args.sogclr_gamma, rho_I=args.rho_I, rho_T=args.rho_T, tau_init=args.tau_init,
                   eta_init=args.eta_init, beta_u=args.beta_u, temp=args.temp, learnable_temp=args.learnable_temp,
                   vicreg_sim_coeff=args.vicreg_sim_coeff, vicreg_std_coeff=args.vicreg_std_coeff, personalized_tau=args.personalized_tau, 
+                  cylambda_1=args.cylambda_1, cylambda_2=args.cylambda_2,
                   use_temp_net=args.isogclr_temp_net, alpha=args.alpha, distributed=args.distributed)
     model = model.to(device)
 
@@ -664,9 +665,11 @@ if __name__ == '__main__':
 
     # loss config
     parser.add_argument('--ita_type', required=True, choices=['clip', 'cyclip', 'vicreg', 'sogclr', 'sogclraug','sogclraug_linear', 'sogclraug_wSelf_linear' ,'sogclr_dro', 
-                        'isogclr_new_v2', 'AmCLR_DRO', 'xAmCLR_DRO', 'isogclr_new_v1', 'isogclr_new', 'onlineclr'])
+                        'isogclr_new_v2', 'AmCLR_DRO', 'xAmCLR_DRO', 'AmCLR_DRO_CyCLIP', 'isogclr_new_v1', 'isogclr_new', 'onlineclr'])
     parser.add_argument('--vicreg_sim_coeff', default=25.0, type=float)
     parser.add_argument('--vicreg_std_coeff', default=25.0, type=float)
+    parser.add_argument('--cylambda_1', default=0.25, type=float, help='CyCLIP inmodal cyclic loss weight')
+    parser.add_argument('--cylambda_2', default=0.25, type=float, help='CyCLIP crossmodal cyclic loss weight')
     parser.add_argument('--sogclr_gamma', default=0.8, type=float)
     parser.add_argument('--rho_I', default=8.0, type=float)
     parser.add_argument('--rho_T', default=8.0, type=float)
